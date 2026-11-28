@@ -1,0 +1,31 @@
+{
+  "name": "fart-tub-arena",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Tub Tussle - a physics-based multiplayer bathtub brawler",
+  "scripts": {
+    "build": "vite build",
+    "start": "tsx server/index.ts",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.169.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.169.0",
+    "@types/ws": "^8.5.13",
+    "@vitejs/plugin-react": "^4.3.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10"
+  }
+}
