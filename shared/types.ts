@@ -27,7 +27,7 @@ export type Theme = {
   trackEdge: string;
   sun: string;
   ambient: string;
-  decor: 'harbor' | 'palace' | 'stadium' | 'void' | 'spa';
+  decor: 'harbor' | 'palace' | 'stadium' | 'void' | 'spa' | 'slide';
 };
 
 export type Vec2Lit = { x: number; z: number };
@@ -58,9 +58,11 @@ export type MapDef = {
     x: number;
     z: number;
     r: number;
-    kind: 'bumper' | 'spinner' | 'pillar';
+    kind: 'bumper' | 'spinner' | 'pillar' | 'spike' | 'spikewall' | 'log';
     speed?: number;
     orbit?: number;
+    /** Sliding axis for rolling logs. */
+    a?: number;
   }[];
   boostPads?: { x: number; z: number; f: number; strength: number; r: number }[];
   ramps?: { x: number; z: number; f: number; r: number; power: number }[];
@@ -87,6 +89,16 @@ export type PlayerSnapshot = {
   finished: boolean;
   finishTime: number;
   cosmetic: Cosmetic;
+  /** Where this rider is aiming their nozzle (crew mode orbits the rim). */
+  aim?: number;
+};
+
+export type CrewSnapshot = {
+  cp: number;
+  totalCp: number;
+  finished: boolean;
+  finishTime: number;
+  sync: number;
 };
 
 export type BallSnapshot = {
@@ -128,6 +140,7 @@ export type Snapshot = {
   scores: [number, number] | null;
   events: GameEvent[];
   standings: string[];
+  crew?: CrewSnapshot | null;
 };
 
 export type LobbyPlayer = {

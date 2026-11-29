@@ -19,7 +19,7 @@ import { BOT_NAMES, botControl, resetBrains } from '../server/bots';
 import { getState, setState } from './store';
 import { receiveLocal, setLocalHandler, socketOpen } from './net';
 
-const FILL: Record<ModeId, number> = { race: 6, football: 4, sumo: 6, survival: 5 };
+const FILL: Record<ModeId, number> = { race: 6, football: 4, sumo: 6, survival: 5, crew: 4 };
 const MY_ID = 'you';
 
 function pick<T>(arr: T[]): T {
@@ -159,7 +159,7 @@ function sendResults(s: Session) {
   const goodies: string[] = [];
   if (place === 1) goodies.push('win');
   if (place <= 3) goodies.push('podium');
-  if (m.mode === 'race' && m.players.some((p) => p.id === MY_ID && p.finished)) goodies.push('finisher');
+  if ((m.mode === 'race' || m.mode === 'crew') && m.players.some((p) => p.id === MY_ID && p.finished)) goodies.push('finisher');
   if (m.mode === 'football' && (row?.score ?? 0) > 0) goodies.push('goals');
   if ((m.mode === 'sumo' || m.mode === 'survival') && place === 1) goodies.push('survivor');
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DT, BALL, PHYS, angleDelta, clamp } from '../shared/constants';
+import { DT, BALL, PHYS, angleDelta, clamp, turnToward } from '../shared/constants';
 import { getMap, distToTrack } from '../shared/maps';
 import { makeBody, stepBody, type Body } from '../shared/physics';
 import { predictBody } from '../shared/match';
@@ -60,6 +60,11 @@ export type Hud = {
   nextCpAngle: number;
   nextCpDist: number;
   offTrack: boolean;
+  crewCp: number;
+  crewTotal: number;
+  crewFinished: boolean;
+  crewSync: number;
+  crewMates: number;
 };
 
 export class GameController {
@@ -92,9 +97,12 @@ export class GameController {
   private ballTailTimer = 0;
   private lastPhase: Snapshot['phase'] = 'countdown';
   private seq = 0;
+  private crewCd = 0;
+  private crewMode: boolean;
 
   constructor(container: HTMLElement, mode: ModeId, mapId: string, myId: string, settings: Settings) {
     this.mode = mode;
+    this.crewMode = mode === 'crew';
     this.map = getMap(mapId);
     this.myId = myId;
     this.settings = settings;
@@ -125,6 +133,11 @@ export class GameController {
       nextCpAngle: 0,
       nextCpDist: 0,
       offTrack: false,
+      crewCp: 0,
+      crewTotal: this.map.track?.checkpoints.length ?? 0,
+      crewFinished: false,
+      crewSync: 0,
+      crewMates: 0,
     };
     audio.setVolumes(settings.sfx, settings.music);
     this.unsub = onNet((msg) => {
@@ -209,11 +222,11 @@ export class GameController {
           this.stage.fx.sparkle(e.x, 0.7, e.z, '#ffe9a8', 5);
           const pan = clamp(((e.x - selfX) * rightX + (e.z - selfZ) * rightZ) / 16, -1, 1);
           audio.play(e.power > 5 ? 'hit' : 'bump', { power: e.power, pan });
-          if (e.a === this.myId || e.b === this.myId) this.shake = Math.min(1.1, this.shake + e.power * 0.045);
+          if (e.a === this.myId || e.b === this.myId || e.a === 'crew') this.shake = Math.min(1.1, this.shake + e.power * 0.045);
           break;
         }
         case 'wall': {
-          if (e.id === this.myId && e.power > 4) {
+          if ((e.id === this.myId || e.id === 'crew') && e.power > 4) {
             audio.play('bump', { power: e.power * 0.6 });
             this.stage.fx.splash(e.x, e.z, this.map.theme.accent2, 0.5);
             this.shake = Math.min(0.7, this.shake + e.power * 0.02);
@@ -240,7 +253,7 @@ export class GameController {
         case 'boost': {
           this.stage.fx.ring(e.x, 0.1, e.z, '#ffe066', 0.8, 3.4, 0.45, 0.7);
           this.stage.fx.sparkle(e.x, 0.5, e.z, '#ffe066', 8);
-          if (e.id === this.myId) {
+          if (e.id === this.myId || e.id === 'crew') {
             audio.play('boost');
             this.shake = Math.min(0.6, this.shake + 0.18);
           }
@@ -266,7 +279,7 @@ export class GameController {
           break;
         }
         case 'checkpoint': {
-          if (e.id === this.myId) {
+          if (e.id === this.myId || e.id === 'crew') {
             audio.play('cp');
             this.stage.fx.sparkle(this.selfBody.x, 1, this.selfBody.z, this.map.theme.accent, 10);
           }
@@ -332,6 +345,7 @@ export class GameController {
     this.predAcc += dt;
     let steps = 0;
     let farting = false;
+    this.crewCd = Math.max(0, this.crewCd - dt);
     while (this.predAcc >= DT && steps < 5) {
       this.predAcc -= DT;
       steps++;
@@ -346,6 +360,21 @@ export class GameController {
         fart: canMove ? ctl.fart : false,
         seq: this.seq++,
       });
+      if (this.crewMode) {
+        // The crew tub is authoritative: only the rider's aim is local, so the
+        // nozzle still feels instant while the shared hull stays in sync.
+        if (canMove && ctl.mag > 0.06) {
+          const dir = Math.atan2(ctl.az, ctl.ax);
+          this.selfBody.facing = turnToward(this.selfBody.facing, dir, PHYS.TURN_RATE * DT * (0.75 + ctl.mag * 0.25));
+        }
+        if (canMove && ctl.fart && this.crewCd <= 0) {
+          this.crewCd = PHYS.FART_COOLDOWN;
+          farting = true;
+          matchStats.farts++;
+          this.localFart(2);
+        }
+        continue;
+      }
       const res = stepBody(
         this.selfBody,
         canMove ? ctl : { ax: 0, az: 0, mag: 0, fart: false },
@@ -372,6 +401,20 @@ export class GameController {
     }
     if (farting) this.finishLocalFart();
 
+    // crew: follow the authoritative shared hull
+    if (this.crewMode) {
+      const hull = this.samplePlayers().find((p) => p.id === this.myId);
+      if (hull) {
+        const k = 1 - Math.exp(-16 * dt);
+        this.selfBody.x += (hull.x - this.selfBody.x) * k;
+        this.selfBody.z += (hull.z - this.selfBody.z) * k;
+        this.selfBody.vx += (hull.vx - this.selfBody.vx) * k;
+        this.selfBody.vz += (hull.vz - this.selfBody.vz) * k;
+        this.selfBody.heading = hull.f;
+        this.selfBody.y = hull.y;
+      }
+    }
+
     const speed = Math.hypot(this.selfBody.vx, this.selfBody.vz);
     matchStats.topSpeed = Math.max(matchStats.topSpeed, speed);
     matchStats.distance += speed * dt;
@@ -382,7 +425,7 @@ export class GameController {
     const localCharging = false;
 
     // ---- camera ----------------------------------------------------
-    const yawTarget = self?.f ?? this.selfBody.facing;
+    const yawTarget = self?.f ?? this.selfBody.heading;
     const sens = (this.settings.cameraSens - 1) / 9;
     this.camYaw += angleDelta(this.camYaw, yawTarget) * Math.min(1, dt * (2.2 + sens * 7));
     if (this.stage.tubs.has(this.myId)) {
@@ -428,14 +471,24 @@ export class GameController {
     });
     this.stage.updateBall(latest?.ball ?? null, dt);
     this.stage.setStick(stick.x, -stick.y);
-    this.stage.syncPlayers(players.length ? players : self ? [self] : [], this.myId, {
-      x: this.selfBody.x,
-      z: this.selfBody.z,
-      y: this.selfBody.y,
-      f: this.selfBody.facing,
-      vx: this.selfBody.vx,
-      vz: this.selfBody.vz,
-    }, localCharging, dt, this.elapsed, latest?.phase === 'over');
+    this.stage.syncPlayers(
+      players.length ? players : self ? [self] : [],
+      this.myId,
+      {
+        x: this.selfBody.x,
+        z: this.selfBody.z,
+        y: this.selfBody.y,
+        f: self?.f ?? this.selfBody.heading,
+        vx: this.selfBody.vx,
+        vz: this.selfBody.vz,
+        aim: this.selfBody.facing,
+      },
+      localCharging,
+      dt,
+      this.elapsed,
+      latest?.phase === 'over',
+      this.crewMode,
+    );
     this.stage.fx.update(dt);
 
     // ---- trails and charge effects --------------------------------
@@ -589,8 +642,8 @@ export class GameController {
       players: hudPlayers,
       self: hudPlayers.find((p) => p.self) ?? null,
       speed,
-      fartCd: clamp(this.selfBody.cooldown / PHYS.FART_COOLDOWN, 0, 1),
-      fartReady: this.selfBody.cooldown <= 0.001 && (self?.alive ?? true),
+      fartCd: this.crewMode ? clamp(this.crewCd / PHYS.FART_COOLDOWN, 0, 1) : clamp(this.selfBody.cooldown / PHYS.FART_COOLDOWN, 0, 1),
+      fartReady: (this.crewMode ? this.crewCd <= 0.001 : this.selfBody.cooldown <= 0.001) && (self?.alive ?? true),
       alive: self ? self.alive : true,
       totalCp: this.map.track?.checkpoints.length ?? 0,
       nextCp: self?.cp ?? 0,
@@ -599,6 +652,11 @@ export class GameController {
       nextCpAngle,
       nextCpDist,
       offTrack,
+      crewCp: latest.crew?.cp ?? 0,
+      crewTotal: latest.crew?.totalCp ?? 0,
+      crewFinished: latest.crew?.finished ?? false,
+      crewSync: latest.crew?.sync ?? 0,
+      crewMates: Math.max(0, hudPlayers.length - 1),
     };
     void players;
   }

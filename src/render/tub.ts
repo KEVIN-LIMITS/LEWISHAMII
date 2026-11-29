@@ -62,6 +62,10 @@ export class TubView {
   cheekR: THREE.Mesh;
   stream: THREE.Group;
   teamColor = '#ffffff';
+  /** Hull pieces hidden when this view is only a rider in a co-op crew tub. */
+  private tubParts: THREE.Object3D[] = [];
+  private crew: { shell: boolean; seat: number; aim: number; index: number } | null = null;
+  private riderScale = 1;
 
   private skin = '#ffd7b3';
   private hair = '#2b2118';
@@ -124,6 +128,7 @@ export class TubView {
     this.shell.castShadow = true;
     this.shell.receiveShadow = true;
     this.tilt.add(this.shell);
+    this.tubParts.push(this.shell);
 
     const rimGeo = new THREE.TorusGeometry(0.965, 0.075, 8, 26);
     this.geos.push(rimGeo);
@@ -132,6 +137,7 @@ export class TubView {
     this.rim.position.y = 0.66;
     this.rim.castShadow = true;
     this.tilt.add(this.rim);
+    this.tubParts.push(this.rim);
 
     const waterGeo = new THREE.CircleGeometry(0.87, 26);
     this.geos.push(waterGeo);
@@ -139,6 +145,7 @@ export class TubView {
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = 0.5;
     this.tilt.add(this.water);
+    this.tubParts.push(this.water);
 
     // feet
     const footGeo = new THREE.SphereGeometry(0.15, 10, 8);
@@ -151,6 +158,7 @@ export class TubView {
       foot.position.set(Math.cos(a) * 0.72, 0.0, Math.sin(a) * 0.72);
       foot.scale.set(1, 0.8, 1);
       this.tilt.add(foot);
+      this.tubParts.push(foot);
     }
 
     // nozzle at the back
@@ -160,11 +168,13 @@ export class TubView {
     nozzle.rotation.z = -Math.PI / 2;
     nozzle.position.set(-1.0, 0.24, 0);
     this.tilt.add(nozzle);
+    this.tubParts.push(nozzle);
 
     // rubber duck
     const duck = this.makeDuck();
     duck.position.set(0.35, 0.56, 0.3);
     this.tilt.add(duck);
+    this.tubParts.push(duck);
 
     // team / identity glow ring
     const ringGeo = new THREE.RingGeometry(1.05, 1.3, 28);
@@ -177,6 +187,7 @@ export class TubView {
     this.ring.rotation.x = -Math.PI / 2;
     this.ring.position.y = 0.035;
     this.tilt.add(this.ring);
+    this.tubParts.push(this.ring);
 
     // ---- character ----
     const bodyGeo = new THREE.CapsuleGeometry(0.24, 0.16, 6, 12);
@@ -305,6 +316,19 @@ export class TubView {
     this.mats.push(beak.material as THREE.Material);
     this.geos.push(beak.geometry as THREE.BufferGeometry);
     return duck;
+  }
+
+  /**
+   * Crew mode: one tub is the hull, every other view in the group is just its rider
+   * walking the rim. `seat` is the rider's local angle around the tub.
+   */
+  setCrew(shell: boolean | null, seat: number, aim: number, index = 0) {
+    this.crew = shell === null ? null : { shell, seat, aim, index };
+    const showHull = shell !== false;
+    for (const part of this.tubParts) part.visible = showHull;
+    // slightly smaller co-op riders so four of them fit without merging into a blob
+    this.riderScale = showHull ? 1 : 0.74;
+    this.character.scale.setScalar(this.riderScale);
   }
 
   /** Rider shifts inside the tub toward the stick direction. */
@@ -474,11 +498,15 @@ export class TubView {
     const chargeK = this.charging ? p.charge : 0;
     this.leanX += (this.targetLeanX - this.leanX) * Math.min(1, dt * 9);
     this.leanZ += (this.targetLeanZ - this.leanZ) * Math.min(1, dt * 9);
-    this.character.position.x = this.leanX * 0.24;
-    this.character.position.z = this.leanZ * 0.2;
+    const crewR = this.crew ? 0.5 + (this.crew.index % 2) * 0.12 : 0;
+    const crewX = this.crew ? Math.cos(this.crew.seat) * crewR : 0;
+    const crewZ = this.crew ? Math.sin(this.crew.seat) * crewR : 0;
+    this.character.position.x = this.leanX * 0.24 + crewX;
+    this.character.position.z = this.leanZ * 0.2 + crewZ;
     this.character.position.y = -chargeK * 0.05;
     this.character.rotation.x = Math.sin(elapsed * 7 + this.seed * 9) * 0.02 + chargeK * 0.12;
     this.character.rotation.z = -this.roll * 0.5 + Math.sin(elapsed * 5.2 + this.seed) * 0.015;
+    this.character.rotation.y = this.crew ? f - this.crew.aim : 0;
     const wobble = Math.sin(elapsed * 9) * 0.12 * Math.min(1, p.stun * 4);
     this.head.rotation.z = wobble - this.roll * 0.35;
     this.head.rotation.x = -this.pitch * 0.4 + Math.sin(elapsed * 4 + this.seed) * 0.03;
@@ -513,7 +541,7 @@ export class TubView {
         this.root.position.y += Math.abs(Math.sin(k * 6.5)) * 0.55;
         this.tilt.rotation.z += Math.sin(k * 6.5) * 0.08;
       } else if (this.poseKind === 'flex') {
-        this.character.scale.setScalar(1 + Math.abs(Math.sin(k * 4)) * 0.14);
+        this.character.scale.setScalar(this.riderScale * (1 + Math.abs(Math.sin(k * 4)) * 0.14));
         this.tilt.rotation.x = Math.sin(k * 4) * 0.12;
       } else if (this.poseKind === 'wave') {
         this.head.rotation.z = Math.sin(k * 7) * 0.35;
@@ -522,7 +550,7 @@ export class TubView {
         this.tilt.rotation.x = Math.sin(k * 2.6) * 0.5;
       }
     } else if (this.poseKind === 'flex') {
-      this.character.scale.setScalar(1);
+      this.character.scale.setScalar(this.riderScale);
     }
     void opts.isSelf;
   }

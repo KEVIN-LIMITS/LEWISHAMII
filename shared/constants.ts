@@ -10,26 +10,44 @@ export const PHYS = {
   GRAVITY: 30,
   TUB_RADIUS: 0.95,
   TUB_MASS: 1,
-  FART_POWER: 10.4,
-  FART_COOLDOWN: 0.42,
-  TURN_RATE: 5.6,
-  AIR_TURN: 1.9,
-  PADDLE_ACCEL: 21,
-  PADDLE_SPEED: 7.2,
-  AIR_PADDLE_MUL: 0.45,
-  LINEAR_DRAG: 0.4,
-  SPEED_DRAG: 0.012,
-  AIR_DRAG: 0.1,
+  // A fart is the only engine. A short gas burn on top of the initial kick gives
+  // the tub a punchy but weighty shove instead of a teleport.
+  FART_KICK: 2.3,
+  FART_ACCEL: 25,
+  FART_BURN: 0.16,
+  FART_COOLDOWN: 0.36,
+  // Steering only walks the rider around the rim (aims the nozzle).
+  TURN_RATE: 7.4,
+  AIR_TURN: 2.1,
+  PADDLE_ACCEL: 0,
+  PADDLE_SPEED: 0,
+  AIR_PADDLE_MUL: 0,
+  LINEAR_DRAG: 0.62,
+  SPEED_DRAG: 0.017,
+  AIR_DRAG: 0.09,
   FRICTION: 1.3,
   MUD_DRAG: 5.5,
   MUD_FRICTION: 6,
-  LATERAL_GRIP: 3.6,
-  AIR_LATERAL_GRIP: 0.25,
+  LATERAL_GRIP: 0,
+  AIR_LATERAL_GRIP: 0,
   RESTITUTION: 0.55,
   WALL_RESTITUTION: 0.3,
   LAND_RESTITUTION: 0.24,
   STUN_PER_SPEED: 0.035,
   MAX_SPEED: 30,
+};
+
+/** Co-op crew mode: up to four bathers share one tub. */
+export const CREW = {
+  MAX_PLAYERS: 4,
+  FART_POWER: 2.9,
+  SYNC_WINDOW: 0.42,
+  TEAM_BONUS: 2.4,
+  DRAG: 0.66,
+  MAX_SPEED: 20,
+  OBSTACLE_STUN: 0.42,
+  OBSTACLE_KEEP: 0.32,
+  WALL_KEEP: 0.35,
 };
 
 export const BALL = {
@@ -41,7 +59,7 @@ export const BALL = {
   MAX_SPEED: 26,
 };
 
-export const MODES = ['race', 'football', 'sumo', 'survival'] as const;
+export const MODES = ['race', 'football', 'sumo', 'survival', 'crew'] as const;
 export type ModeId = (typeof MODES)[number];
 
 export const MODE_INFO: Record<
@@ -76,6 +94,22 @@ export const MODE_INFO: Record<
     accent: '#9d8bff',
     rules: 'Tiles crumble into the abyss. Keep moving. Last one dry wins.',
   },
+  crew: {
+    name: 'Slide Crew',
+    tagline: 'Four bathers, one tub',
+    icon: '🛝',
+    accent: '#4fd6ff',
+    rules: 'Team up (1–4) in a single tub. Everyone farts the shared tub down the water slide — time your blasts together for a crew boost, and dodge the spikes and rolling logs.',
+  },
+};
+
+/** Lobby size per mode. */
+export const MODE_PLAYERS: Record<ModeId, number> = {
+  race: MAX_PLAYERS,
+  football: MAX_PLAYERS,
+  sumo: MAX_PLAYERS,
+  survival: MAX_PLAYERS,
+  crew: CREW.MAX_PLAYERS,
 };
 
 export const MATCH = {
@@ -86,6 +120,7 @@ export const MATCH = {
   FOOTBALL_TARGET: 5,
   SUMO_TIME: 95,
   SURVIVAL_TIME: 110,
+  CREW_TIME: 100,
   SURVIVAL_DROP_INTERVAL: 2.6,
   SUMO_START_RADIUS: 20,
   SUMO_MIN_RADIUS: 7.4,

@@ -78,7 +78,7 @@ export function PlayScreen() {
       <div className="practice-card">
         <div>
           <strong>Play vs Bots</strong>
-          <small>Works offline — you against five bot tubs, no server needed.</small>
+          <small>Works offline — bots fill the empty tubs, no server needed.</small>
         </div>
         <Btn variant="secondary" onClick={() => startPractice(mode)} icon="🤖">
           Solo
@@ -175,7 +175,7 @@ export function PlayScreen() {
           </Btn>
         </div>
       )}
-      <p className="hint center">Fun fact: you can win a race without ever touching the joystick. Good luck with that.</p>
+      <p className="hint center">Remember: the joystick only aims your bather. The fart does all the pushing.</p>
     </Screen>
   );
 }

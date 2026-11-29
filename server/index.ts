@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { DT, MAX_PLAYERS, MODES, SNAPSHOT_MS, type ModeId } from '../shared/constants';
+import { DT, MODE_PLAYERS, MODES, SNAPSHOT_MS, type ModeId } from '../shared/constants';
 import { MAPS, getMap, mapsForMode } from '../shared/maps';
 import {
   computeResults,
@@ -76,7 +76,7 @@ type Conn = {
 const conns = new Map<string, Conn>();
 const rooms = new Map<string, Room>();
 
-const FILL: Record<ModeId, number> = { race: 6, football: 4, sumo: 6, survival: 5 };
+const FILL: Record<ModeId, number> = { race: 6, football: 4, sumo: 6, survival: 5, crew: 4 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function code() {
@@ -252,7 +252,7 @@ function roomSummaries(): RoomSummary[] {
       mode: r.mode,
       mapId: r.mapId,
       players: r.members.filter((m) => !m.bot).length,
-      max: MAX_PLAYERS,
+      max: MODE_PLAYERS[r.mode],
       isPrivate: false,
       inMatch: !!r.match,
     }));
@@ -278,7 +278,7 @@ function joinRoom(conn: Conn, room: Room): boolean {
     send(conn, { t: 'toast', text: 'That match is already underway', tone: 'bad' });
     return false;
   }
-  if (room.members.length >= MAX_PLAYERS) {
+  if (room.members.length >= MODE_PLAYERS[room.mode]) {
     const botIdx = room.members.findIndex((m) => m.bot);
     if (botIdx >= 0) room.members.splice(botIdx, 1);
     else {
@@ -386,7 +386,7 @@ function sendResults(room: Room) {
     const goodies: string[] = [];
     if (place === 1) goodies.push('win');
     if (place <= 3) goodies.push('podium');
-    if (m.mode === 'race' && m.players.some((p) => p.id === member.id && p.finished)) goodies.push('finisher');
+    if ((m.mode === 'race' || m.mode === 'crew') && m.players.some((p) => p.id === member.id && p.finished)) goodies.push('finisher');
     if (m.mode === 'football' && (row?.score ?? 0) > 0) goodies.push('goals');
     if ((m.mode === 'sumo' || m.mode === 'survival') && place === 1) goodies.push('survivor');
     const payload: ResultsPayload = {
@@ -427,7 +427,7 @@ function handleMessage(conn: Conn, msg: ClientMsg) {
       const mode: ModeId = MODES.includes(msg.mode) ? msg.mode : 'race';
       ensureFeatured();
       const candidates = [...rooms.values()].filter(
-        (r) => !r.isPrivate && !r.match && r.mode === mode && r.members.length < MAX_PLAYERS,
+        (r) => !r.isPrivate && !r.match && r.mode === mode && r.members.length < MODE_PLAYERS[mode],
       );
       candidates.sort((a, b) => {
         const ah = a.members.filter((m) => !m.bot).length;
@@ -493,7 +493,7 @@ function handleMessage(conn: Conn, msg: ClientMsg) {
     case 'addBot': {
       const room = conn.roomId ? rooms.get(conn.roomId) : null;
       if (!room || room.hostId !== conn.id || room.match) return;
-      if (room.members.length >= MAX_PLAYERS) return;
+      if (room.members.length >= MODE_PLAYERS[room.mode]) return;
       addBot(room);
       broadcastRoom(room);
       return;

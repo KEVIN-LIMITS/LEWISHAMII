@@ -120,6 +120,35 @@ export function botControl(m: MatchState, p: PlayerState, dt: number): Control {
       }
     }
     aimBoost = true;
+  } else if (m.mode === 'crew' && m.map.track) {
+    const track = m.map.track;
+    const total = track.checkpoints.length;
+    const cp = track.checkpoints[(m.crew?.cp ?? 0) % total];
+    tx = cp.x;
+    tz = cp.z;
+    aimBoost = true;
+    // sidestep the spikes and logs that sit on the racing line
+    const speed = Math.hypot(p.body.vx, p.body.vz);
+    if (m.map.hazards) {
+      let pushX = 0;
+      let pushZ = 0;
+      for (const h of m.map.hazards) {
+        const hx = h.x + (h.kind === 'log' && h.orbit && h.speed ? -Math.sin(h.a ?? 0) * Math.sin(m.elapsed * h.speed) * h.orbit : 0);
+        const hz = h.z + (h.kind === 'log' && h.orbit && h.speed ? Math.cos(h.a ?? 0) * Math.sin(m.elapsed * h.speed) * h.orbit : 0);
+        const dx = hx - p.body.x;
+        const dz = hz - p.body.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 16 || d < 1e-3) continue;
+        const along = (dx * Math.cos(p.body.facing) + dz * Math.sin(p.body.facing)) / d;
+        if (along < 0.05) continue;
+        // when the tub is nearly stopped the sidestep matters far more than progress
+        const w = (1 - d / 16) * 9 * (speed < 2.5 ? 2.4 : 1);
+        pushX -= (dx / d) * w;
+        pushZ -= (dz / d) * w;
+      }
+      tx += pushX;
+      tz += pushZ;
+    }
   } else if (m.mode === 'survival') {
     const grid = m.map.survivalGrid!;
     let bestX = 0;
@@ -163,6 +192,8 @@ export function botControl(m: MatchState, p: PlayerState, dt: number): Control {
   let want = aimBoost ? 0.62 : 0.5;
   if (m.mode === 'race') {
     want = dist > 26 ? 0.92 : dist > 13 ? 0.7 : 0.38;
+  } else if (m.mode === 'crew') {
+    want = dist > 18 ? 0.95 : 0.6;
   } else if (m.mode === 'sumo') {
     want = dist > 8 ? 0.8 : 0.45;
   } else if (m.mode === 'football') {

@@ -1,24 +1,28 @@
 import {
   BALL,
+  CREW,
   DT,
   MATCH,
   PHYS,
   clamp,
   lerp,
+  turnToward,
   type ModeId,
 } from './constants';
 import {
   type Body,
   type Control,
   type DynBody,
+  applyWaterDrag,
   collideBounds,
   collideCircles,
   collideStaticCircle,
   makeBody,
   stepBody,
   bodySpeed,
+  updateHeading,
 } from './physics';
-import { distToTrack, getMap } from './maps';
+import { distToTrack, getMap, trackNearest } from './maps';
 import type { Cosmetic, GameEvent, MapDef } from './types';
 
 export type { Control } from './physics';
@@ -48,6 +52,17 @@ export interface PlayerState {
 
 export interface BallState extends DynBody {
   spin: number;
+}
+
+/** One tub, up to four bathers, one shared body. */
+export interface CrewState {
+  body: Body;
+  cp: number;
+  finished: boolean;
+  finishTime: number;
+  sync: number;
+  farters: number;
+  hitCd: number;
 }
 
 export interface Entrant {
@@ -80,6 +95,7 @@ export interface MatchState {
   finishCount: number;
   elimCount: number;
   lastGoalTeam: number;
+  crew: CrewState | null;
 }
 
 const TEAM_SPAWN_OFFSET = [0, 1];
@@ -151,7 +167,27 @@ export function createMatch(mode: ModeId, mapId: string, entrants: Entrant[]): M
         ? MATCH.FOOTBALL_TIME
         : mode === 'sumo'
           ? MATCH.SUMO_TIME
-          : MATCH.SURVIVAL_TIME;
+          : mode === 'crew'
+            ? MATCH.CREW_TIME
+            : MATCH.SURVIVAL_TIME;
+
+  let crew: CrewState | null = null;
+  if (mode === 'crew') {
+    const sp = map.spawns[0];
+    crew = {
+      body: makeBody(sp.x, sp.z, sp.f),
+      cp: 0,
+      finished: false,
+      finishTime: 0,
+      sync: 0,
+      farters: 0,
+      hitCd: 0,
+    };
+    players.forEach((p, i) => {
+      Object.assign(p.body, makeBody(sp.x, sp.z, sp.f));
+      p.body.facing = sp.f + (i - (players.length - 1) / 2) * 0.22;
+    });
+  }
 
   // Team balancing for football spawns
   if (mode === 'football') {
@@ -198,6 +234,7 @@ export function createMatch(mode: ModeId, mapId: string, entrants: Entrant[]): M
     finishCount: 0,
     elimCount: 0,
     lastGoalTeam: -1,
+    crew,
   };
 }
 
@@ -226,6 +263,7 @@ function trackTotal(map: MapDef) {
 }
 
 export function playerProgress(m: MatchState, p: PlayerState) {
+  if (m.mode === 'crew') return m.crew ? m.crew.cp : 0;
   if (m.mode === 'race') {
     const total = trackTotal(m.map);
     return p.lap * total + p.cp + (p.finished ? total : 0);
@@ -266,7 +304,7 @@ function applyWorldForces(m: MatchState, p: PlayerState, dt: number) {
 }
 
 function hazardPositions(m: MatchState) {
-  const out: { x: number; z: number; r: number }[] = [];
+  const out: { x: number; z: number; r: number; kind: string }[] = [];
   if (!m.map.hazards) return out;
   for (const h of m.map.hazards) {
     let x = h.x;
@@ -275,10 +313,158 @@ function hazardPositions(m: MatchState) {
       const a = m.elapsed * h.speed;
       x += Math.cos(a) * h.orbit;
       z += Math.sin(a) * h.orbit;
+    } else if (h.kind === 'log' && h.orbit && h.speed) {
+      const slide = Math.sin(m.elapsed * h.speed) * h.orbit;
+      x += -Math.sin(h.a ?? 0) * slide;
+      z += Math.cos(h.a ?? 0) * slide;
     }
-    out.push({ x, z, r: h.r });
+    out.push({ x, z, r: h.r, kind: h.kind });
   }
   return out;
+}
+
+/** Shared-tub simulation for the co-op slide run. */
+function stepCrew(m: MatchState, dt: number) {
+  const crew = m.crew!;
+  const track = m.map.track!;
+  const b = crew.body;
+  const playing = m.phase === 'playing' && m.freeze <= 0 && !crew.finished;
+  crew.sync = Math.max(0, crew.sync - dt);
+  if (crew.hitCd > 0) crew.hitCd = Math.max(0, crew.hitCd - dt);
+  if (b.stun > 0) b.stun = Math.max(0, b.stun - dt);
+
+  let teamFarts = 0;
+  let bx = 0;
+  let bz = 0;
+
+  for (const p of m.players) {
+    if (p.body.cooldown > 0) p.body.cooldown = Math.max(0, p.body.cooldown - dt);
+    const c = p.input;
+    let ax = c.ax;
+    let az = c.az;
+    const mag = playing ? clamp(c.mag, 0, 1) : 0;
+    const len = Math.hypot(ax, az);
+    if (len > 1e-4) {
+      ax /= len;
+      az /= len;
+    } else {
+      ax = 0;
+      az = 0;
+    }
+    if (mag > 0.06) {
+      p.body.facing = turnToward(
+        p.body.facing,
+        Math.atan2(az, ax),
+        PHYS.TURN_RATE * dt * (0.7 + mag * 0.3) * (b.stun > 0 ? 0.35 : 1),
+      );
+    }
+    if (playing && c.fart && p.body.cooldown <= 0) {
+      p.body.cooldown = PHYS.FART_COOLDOWN;
+      b.vx += Math.cos(p.body.facing) * CREW.FART_POWER;
+      b.vz += Math.sin(p.body.facing) * CREW.FART_POWER;
+      bx += Math.cos(p.body.facing);
+      bz += Math.sin(p.body.facing);
+      teamFarts++;
+      crew.sync = CREW.SYNC_WINDOW;
+      p.lastFart = m.elapsed;
+      m.events.push({
+        k: 'fart',
+        id: p.id,
+        x: b.x - Math.cos(p.body.facing) * 0.9,
+        z: b.z - Math.sin(p.body.facing) * 0.9,
+        f: p.body.facing,
+        tier: 2,
+      });
+    }
+  }
+  crew.farters = teamFarts;
+
+  // everyone blasting together is worth more than four solo puffs
+  if (teamFarts >= 2) {
+    const n = Math.hypot(bx, bz) || 1;
+    const bonus = CREW.TEAM_BONUS * (teamFarts - 1);
+    b.vx += (bx / n) * bonus;
+    b.vz += (bz / n) * bonus;
+    m.events.push({ k: 'boost', id: 'crew', x: b.x, z: b.z });
+  }
+
+  applyWaterDrag(b, dt);
+  const sp = Math.hypot(b.vx, b.vz);
+  if (sp > CREW.MAX_SPEED) {
+    b.vx = (b.vx / sp) * CREW.MAX_SPEED;
+    b.vz = (b.vz / sp) * CREW.MAX_SPEED;
+  }
+  updateHeading(b, dt);
+  b.x += b.vx * dt;
+  b.z += b.vz * dt;
+  b.y = 0;
+
+  // slide trough walls
+  const near = trackNearest(m.map, b.x, b.z);
+  const limit = Math.max(1.6, track.width / 2 - PHYS.TUB_RADIUS * 0.7);
+  if (near.dist > limit) {
+    b.x = near.x + near.nx * limit;
+    b.z = near.z + near.nz * limit;
+    const vn = b.vx * near.nx + b.vz * near.nz;
+    if (vn > 0) {
+      b.vx -= (1 + PHYS.WALL_RESTITUTION) * vn * near.nx;
+      b.vz -= (1 + PHYS.WALL_RESTITUTION) * vn * near.nz;
+      b.vx *= CREW.WALL_KEEP;
+      b.vz *= CREW.WALL_KEEP;
+      if (vn > 3) m.events.push({ k: 'wall', id: 'crew', x: b.x, z: b.z, power: vn });
+    }
+  }
+
+  // spikes and rolling logs: they shove the tub and scrub speed, they never wall it in
+  for (const h of hazardPositions(m)) {
+    const dx = b.x - h.x;
+    const dz = b.z - h.z;
+    const d = Math.hypot(dx, dz);
+    const min = h.r + PHYS.TUB_RADIUS;
+    if (d >= min || d < 1e-5) continue;
+    const nx = dx / d;
+    const nz = dz / d;
+    b.x = h.x + nx * min;
+    b.z = h.z + nz * min;
+    if (crew.hitCd > 0) continue;
+    const vn = b.vx * nx + b.vz * nz;
+    if (vn < 0) {
+      b.vx -= 1.2 * vn * nx;
+      b.vz -= 1.2 * vn * nz;
+    }
+    const keep = h.kind === 'log' ? CREW.OBSTACLE_KEEP + 0.25 : CREW.OBSTACLE_KEEP + 0.1;
+    b.vx = b.vx * keep + nx * 3.4;
+    b.vz = b.vz * keep + nz * 3.4;
+    b.stun = Math.max(b.stun, h.kind === 'log' ? 0.14 : 0.26);
+    crew.hitCd = 0.5;
+    m.events.push({ k: 'hit', x: b.x, z: b.z, power: h.kind === 'log' ? 5 : 8, a: 'crew' });
+  }
+
+  // checkpoints: get the whole tub through the gate
+  if (playing) {
+    const n = track.checkpoints.length;
+    const cp = track.checkpoints[crew.cp % n];
+    if (Math.hypot(b.x - cp.x, b.z - cp.z) < cp.r) {
+      crew.cp++;
+      m.events.push({ k: 'checkpoint', id: 'crew', n: crew.cp, total: n });
+      if (crew.cp >= n) {
+        crew.finished = true;
+        crew.finishTime = m.elapsed;
+        endMatch(m, 'crew-finish');
+      }
+    }
+  }
+
+  for (const p of m.players) {
+    p.body.x = b.x;
+    p.body.z = b.z;
+    p.body.y = b.y;
+    p.body.vx = b.vx;
+    p.body.vz = b.vz;
+    p.body.heading = b.heading;
+    p.progress = crew.cp;
+    p.score = crew.cp;
+  }
 }
 
 function stepPlayersAndCollisions(m: MatchState, dt: number) {
@@ -651,7 +837,7 @@ export function endMatch(m: MatchState, reason: string) {
   m.phase = 'over';
   m.endReason = reason;
   m.events.push({ k: 'end', reason });
-  if (m.mode === 'race' || m.mode === 'football') {
+  if (m.mode === 'race' || m.mode === 'football' || m.mode === 'crew') {
     assignPlaces(m);
   } else {
     // eliminated players already hold places; survivors share the win
@@ -670,6 +856,18 @@ export function endMatch(m: MatchState, reason: string) {
 }
 
 export function assignPlaces(m: MatchState) {
+  if (m.mode === 'crew') {
+    const crew = m.crew;
+    const won = !!crew?.finished;
+    const cp = crew?.cp ?? 0;
+    m.players.forEach((p) => {
+      p.place = won ? 1 : 2;
+      p.finished = won;
+      p.finishTime = won ? (crew?.finishTime ?? 0) : 0;
+      p.score = Math.round(won ? 1000 + cp * 10 - (crew?.finishTime ?? 0) * 3 : cp * 10);
+    });
+    return;
+  }
   if (m.mode === 'race') {
     const sorted = [...m.players].sort((a, b) => {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
@@ -708,6 +906,12 @@ export function stepMatch(m: MatchState, dt: number) {
 
   m.timer = Math.max(0, m.timer - dt);
 
+  if (m.mode === 'crew') {
+    stepCrew(m, dt);
+    if (m.timer <= 0) endMatch(m, 'time');
+    return;
+  }
+
   stepPlayersAndCollisions(m, dt);
 
   if (m.mode === 'race') stepRace(m, dt);
@@ -734,7 +938,7 @@ export function makeSnapshotPayload(m: MatchState, tick: number) {
       y: p.body.y,
       vx: p.body.vx,
       vz: p.body.vz,
-      f: p.body.facing,
+      f: m.crew ? m.crew.body.heading : p.body.heading,
       charge: p.body.charge,
       alive: p.alive,
       stun: p.body.stun,
@@ -744,7 +948,17 @@ export function makeSnapshotPayload(m: MatchState, tick: number) {
       finished: p.finished,
       finishTime: p.finishTime,
       cosmetic: p.cosmetic,
+      aim: p.body.facing,
     })),
+    crew: m.crew
+      ? {
+          cp: m.crew.cp,
+          totalCp: m.map.track?.checkpoints.length ?? 0,
+          finished: m.crew.finished,
+          finishTime: m.crew.finishTime,
+          sync: m.crew.sync,
+        }
+      : null,
     ball: m.ball
       ? { x: m.ball.x, z: m.ball.z, y: 0, vx: m.ball.vx, vz: m.ball.vz, spin: m.ball.spin }
       : null,
@@ -757,6 +971,7 @@ export function makeSnapshotPayload(m: MatchState, tick: number) {
 }
 
 export function standings(m: MatchState): string[] {
+  if (m.mode === 'crew') return m.players.map((p) => p.id);
   if (m.mode === 'race') {
     return [...m.players]
       .sort((a, b) => {
@@ -793,7 +1008,9 @@ export function computeResults(m: MatchState): ResultRow[] {
   assignPlaces(m);
   const rows: ResultRow[] = m.players.map((p) => {
     let detail = '';
-    if (m.mode === 'race') {
+    if (m.mode === 'crew') {
+      detail = m.crew?.finished ? `Crew finish ${formatTime(m.crew.finishTime)}` : `${m.crew?.cp ?? 0}/${m.map.track?.checkpoints.length ?? 0} gates`;
+    } else if (m.mode === 'race') {
       detail = p.finished ? formatTime(p.finishTime) : `${Math.max(0, m.map.track!.laps - p.lap)} lap(s) left`;
     } else if (m.mode === 'football') {
       detail = `${m.scores[p.team]} – ${m.scores[1 - p.team]}`;

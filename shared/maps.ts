@@ -85,6 +85,20 @@ const volcano: Theme = {
   decor: 'void',
 };
 
+const slideTheme: Theme = {
+  sky: '#7fe3ff',
+  fog: '#b6f0ff',
+  ground: '#1d6f9c',
+  ground2: '#2a8fbd',
+  accent: '#ffd166',
+  accent2: '#ff7ab6',
+  track: '#57d7f5',
+  trackEdge: '#f2fbff',
+  sun: '#fff6e0',
+  ambient: '#c8f4ff',
+  decor: 'slide',
+};
+
 const spa: Theme = {
   sky: '#b6f4ef',
   fog: '#cdf9f5',
@@ -164,6 +178,84 @@ function makeRace(
     },
     spawns,
   };
+}
+
+function onTrack(points: [number, number][], t: number, offset: number) {
+  const total = closedLength(points);
+  let target = ((t % 1) + 1) % 1 * total;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (target <= seg || i === points.length - 1) {
+      const k = seg > 0 ? Math.min(1, target / seg) : 0;
+      const x = a[0] + (b[0] - a[0]) * k;
+      const z = a[1] + (b[1] - a[1]) * k;
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      const nx = -Math.sin(ang);
+      const nz = Math.cos(ang);
+      return { x: x + nx * offset, z: z + nz * offset, nx, nz, a: ang };
+    }
+    target -= seg;
+  }
+  return { x: points[0][0], z: points[0][1], nx: 0, nz: 1, a: 0 };
+}
+
+const CREW_POINTS: [number, number][] = [
+  [-40, -30],
+  [-18, -38],
+  [4, -34],
+  [24, -40],
+  [42, -30],
+  [48, -10],
+  [38, 4],
+  [44, 22],
+  [30, 36],
+  [8, 40],
+  [-10, 34],
+  [-24, 38],
+  [-42, 26],
+  [-48, 6],
+  [-40, -10],
+];
+
+/** Spikes, spike walls and rolling logs spaced around the slide. */
+function crewObstacles(width: number) {
+  const w = width * 0.5;
+  const list: NonNullable<MapDef['hazards']> = [];
+  const spike = (t: number, off: number, r = 0.85) => {
+    const p = onTrack(CREW_POINTS, t, off);
+    list.push({ x: p.x, z: p.z, r, kind: 'spike' });
+  };
+  const wall = (t: number, span: number) => {
+    const n = 4;
+    for (let i = 0; i < n; i++) {
+      const off = -span + (i / (n - 1)) * span * 2;
+      const p = onTrack(CREW_POINTS, t + i * 0.002, off);
+      list.push({ x: p.x, z: p.z, r: 0.78, kind: 'spikewall' });
+    }
+  };
+  const log = (t: number, speed: number, orbit: number) => {
+    const p = onTrack(CREW_POINTS, t, 0);
+    list.push({ x: p.x, z: p.z, r: 1.15, kind: 'log', speed, orbit, a: p.a });
+  };
+
+  spike(0.09, -w * 0.35);
+  spike(0.11, w * 0.3);
+  log(0.18, 1.15, w * 0.6);
+  wall(0.27, w * 0.55);
+  spike(0.35, w * 0.42);
+  spike(0.36, w * 0.42);
+  log(0.44, 0.85, w * 0.68);
+  wall(0.53, w * 0.6);
+  spike(0.61, -w * 0.45);
+  log(0.68, 1.35, w * 0.55);
+  wall(0.76, w * 0.5);
+  spike(0.83, w * 0.35);
+  spike(0.84, -w * 0.1);
+  log(0.9, 1.0, w * 0.62);
+  wall(0.96, w * 0.45);
+  return list;
 }
 
 export const MAPS: MapDef[] = [
@@ -351,6 +443,17 @@ export const MAPS: MapDef[] = [
     boostPads: [],
   },
   {
+    id: 'slippery_slide',
+    name: 'Slippery Slide',
+    mode: 'crew',
+    blurb: 'A four-bather water slide run. One tub, one nozzle per rider, and a lot of spikes.',
+    theme: slideTheme,
+    arena: { type: 'rect', w: 130, h: 120 },
+    ...makeRace(CREW_POINTS, 11, 1, { w: 130, h: 120 }),
+    hazards: crewObstacles(11),
+    boostPads: [],
+  },
+  {
     id: 'sinking_spa',
     name: 'Sinking Spa',
     mode: 'survival',
@@ -383,6 +486,39 @@ export function mapsForMode(mode: ModeId) {
 
 export function getMap(id: string): MapDef {
   return MAPS.find((m) => m.id === id) ?? MAPS[0];
+}
+
+/** Nearest point on the track centreline, plus how far off it we are. */
+export function trackNearest(map: MapDef, x: number, z: number) {
+  const t = map.track;
+  if (!t) return { x, z, dist: 0, nx: 0, nz: 0, angle: 0 };
+  const pts = t.center;
+  let best = Infinity;
+  let bx = x;
+  let bz = z;
+  let angle = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const abx = b[0] - a[0];
+    const abz = b[1] - a[1];
+    const len2 = abx * abx + abz * abz;
+    let k = len2 > 0 ? ((x - a[0]) * abx + (z - a[1]) * abz) / len2 : 0;
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    const px = a[0] + abx * k;
+    const pz = a[1] + abz * k;
+    const d = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (d < best) {
+      best = d;
+      bx = px;
+      bz = pz;
+      angle = Math.atan2(abz, abx);
+    }
+  }
+  const dist = Math.sqrt(best);
+  const nx = dist > 1e-5 ? (x - bx) / dist : 0;
+  const nz = dist > 1e-5 ? (z - bz) / dist : 0;
+  return { x: bx, z: bz, dist, nx, nz, angle };
 }
 
 /** Distance from a point to the race centreline (used for mud zones). */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MODE_INFO, MODES, type ModeId } from '../../shared/constants';
+import { MODE_INFO, MODE_PLAYERS, MODES, type ModeId } from '../../shared/constants';
 import { getMap, mapsForMode } from '../../shared/maps';
 import { send, leaveRoom } from '../net';
 import { setState, useApp, useAppState, toast } from '../store';
@@ -100,7 +100,7 @@ export function LobbyScreen() {
               )}
             </div>
           ))}
-          {Array.from({ length: Math.max(0, 8 - room.players.length) }).map((_, i) => (
+          {Array.from({ length: Math.max(0, MODE_PLAYERS[room.mode] - room.players.length) }).map((_, i) => (
             <div className="lobby-player empty" key={'e' + i}>
               <div className="empty-slot">+</div>
               <div className="lp-info">

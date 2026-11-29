@@ -1656,6 +1656,65 @@ input[type='range']::-moz-range-thumb {
   font-weight: 800;
 }
 
+.crew-panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: rgba(13, 7, 28, 0.7);
+  border: 1px solid rgba(79, 214, 255, 0.35);
+  backdrop-filter: blur(8px);
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+}
+
+.crew-crew {
+  color: #7fe6ff;
+  white-space: nowrap;
+}
+
+.crew-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 88px;
+}
+
+.crew-progress small {
+  font-size: 0.55rem;
+  opacity: 0.75;
+}
+
+.crew-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.crew-bar > div {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #4fd6ff, #ffd166);
+  transition: width 0.25s ease;
+}
+
+.crew-sync {
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.6);
+  white-space: nowrap;
+}
+
+.crew-sync.on {
+  background: #ffd166;
+  color: #241a06;
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.55);
+}
+
 .minimap {
   position: absolute;
   top: calc(118px + var(--safe-top));

@@ -196,6 +196,7 @@ function Minimap({ hud }: { hud: Hud }) {
     }
     for (const p of hud.players) {
       if (!p.alive) continue;
+      if (hud.mode === 'crew' && !p.self) continue;
       g.beginPath();
       g.arc(px(p.x), py(p.z), p.self ? 4.2 : 3, 0, Math.PI * 2);
       if (p.self) {
@@ -315,10 +316,32 @@ export function GameView() {
               <span>🫧</span> {hud.players.filter((p) => p.alive).length} remaining
             </div>
           )}
+          {hud.mode === 'crew' && (
+            <div className="crew-panel">
+              <div className="crew-crew">
+                <span>🛝</span> CREW ×{hud.players.length}
+              </div>
+              <div className="crew-progress">
+                <div className="crew-bar">
+                  <div style={{ width: `${hud.crewTotal ? (hud.crewCp / hud.crewTotal) * 100 : 0}%` }} />
+                </div>
+                <small>
+                  GATE {Math.min(hud.crewCp + 1, hud.crewTotal || 1)}/{hud.crewTotal}
+                </small>
+              </div>
+              {hud.crewFinished ? (
+                <div className="crew-sync on">FINISHED!</div>
+              ) : (
+                <div className={`crew-sync ${hud.crewSync > 0 ? 'on' : ''}`}>
+                  {hud.crewSync > 0 ? 'CREW BOOST!' : 'fart together'}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {hud && hud.mode === 'race' && !self?.finished && (
+      {hud && (hud.mode === 'race' || hud.mode === 'crew') && !self?.finished && (
         <div className={`compass ${hud.offTrack ? 'off' : ''}`}>
           <div className="compass-ring">
             <span className="compass-arrow" style={{ transform: `rotate(${hud.nextCpAngle}rad)` }}>
@@ -332,9 +355,9 @@ export function GameView() {
         </div>
       )}
 
-      {hud && hud.mode === 'race' && <Minimap hud={hud} />}
+      {hud && (hud.mode === 'race' || hud.mode === 'crew') && <Minimap hud={hud} />}
 
-      {hud && hud.mode !== 'race' && (
+      {hud && hud.mode !== 'race' && hud.mode !== 'crew' && (
         <div className="standings">
           {sorted.slice(0, 5).map((p) => (
             <div key={p.id} className={`stand-row ${p.self ? 'me' : ''} ${!p.alive ? 'out' : ''}`}>
@@ -384,7 +407,7 @@ export function GameView() {
           <div className="cd-number" key={Math.ceil(hud.countdown)}>
             {Math.ceil(hud.countdown) > 0 ? Math.ceil(hud.countdown) : 'GO!'}
           </div>
-          <p>Stick steers · tap FART for an instant blast</p>
+          <p>Stick moves your bather around the tub · FART is the only engine</p>
         </div>
       )}
       {goFlash && phase === 'playing' && <div className="go-flash">GO!</div>}
@@ -394,7 +417,7 @@ export function GameView() {
         <FartButton cooldown={hud?.fartCd ?? 0} scale={settings.fartButton} lefty={hudCfg.fart === 'left'} />
       </div>
 
-      <div className="desktop-hint">WASD / arrows · SPACE for an instant fart</div>
+      <div className="desktop-hint">WASD / arrows aim the rider · SPACE to fart</div>
 
       {paused && (
         <div className="pause-overlay">

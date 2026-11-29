@@ -78,7 +78,7 @@ export const ACHIEVEMENTS: {
   { id: 'marathon', name: 'Long Soak', desc: 'Travel 5,000 metres in tubs.', coins: 120, test: (p) => p.stats.distance >= 5000 },
   { id: 'goal-machine', name: 'Goal Machine', desc: 'Score 10 football goals.', coins: 120, test: (p) => p.stats.goals >= 10 },
   { id: 'race-ace', name: 'Race Ace', desc: 'Finish a race in under 75 seconds.', coins: 130, test: (p) => p.stats.bestRaceTime > 0 && p.stats.bestRaceTime < 75 },
-  { id: 'all-modes', name: 'Variety Bather', desc: 'Play all four game modes.', coins: 100, test: (p) => (['race', 'football', 'sumo', 'survival'] as ModeId[]).every((m) => p.stats.modes[m] > 0) },
+  { id: 'all-modes', name: 'Variety Bather', desc: 'Play all five game modes.', coins: 100, test: (p) => (['race', 'football', 'sumo', 'survival', 'crew'] as ModeId[]).every((m) => p.stats.modes[m] > 0) },
   { id: 'collector', name: 'Cosmetic Collector', desc: 'Own 6 bathtubs.', coins: 150, test: (p) => p.owned.tub.length >= 6 },
   { id: 'level5', name: 'Soap Star', desc: 'Reach level 5.', coins: 100, test: (p) => levelInfo(p.xp).level >= 5 },
 ];
@@ -154,7 +154,7 @@ export function defaultProfile(): Profile {
       eliminations: 0,
       bestRaceTime: 0,
       playSeconds: 0,
-      modes: { race: 0, football: 0, sumo: 0, survival: 0 },
+      modes: { race: 0, football: 0, sumo: 0, survival: 0, crew: 0 },
     },
     achievements: [],
     challengeDate: todayKey(),

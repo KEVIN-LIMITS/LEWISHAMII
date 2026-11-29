@@ -91,6 +91,7 @@ export class World {
     if (map.mode === 'race') this.buildRace();
     else if (map.mode === 'football') this.buildFootball();
     else if (map.mode === 'sumo') this.buildSumo();
+    else if (map.mode === 'crew') this.buildCrew();
     else this.buildSurvival();
 
     this.addAmbient();
@@ -98,6 +99,7 @@ export class World {
     else if (map.theme.decor === 'palace') this.addPalace();
     else if (map.theme.decor === 'stadium') this.addStadiumBits();
     else if (map.theme.decor === 'void') this.addVoidDecor();
+    else if (map.theme.decor === 'slide') this.addSlideDecor();
     else this.addSpaDecor();
   }
 
@@ -419,6 +421,296 @@ export class World {
       b.position.set(Math.cos(a) * rad, 0.4, Math.sin(a) * rad);
       b.castShadow = true;
       this.group.add(b);
+    }
+  }
+
+  // ---------------------------------------------------------------- crew slide
+
+  private buildCrew() {
+    const map = this.map;
+    const theme = map.theme;
+    const track = map.track!;
+    const low = this.quality === 'low';
+    this.scene.fog = new THREE.Fog(theme.fog, low ? 90 : 130, low ? 260 : 340);
+    this.groundPlate(theme.ground, 900, -1.4);
+
+    const pts = track.center;
+    const w = track.width / 2;
+
+    // A strip following the centreline. Used for water and for the slide shell.
+    const ribbon = (halfW: number, y: number) => {
+      const verts: number[] = [];
+      const idx: number[] = [];
+      const nrm: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[(i - 1 + pts.length) % pts.length];
+        const next = pts[(i + 1) % pts.length];
+        let dx = next[0] - prev[0];
+        let dz = next[1] - prev[1];
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len;
+        dz /= len;
+        const nx = -dz;
+        const nz = dx;
+        verts.push(p[0] + nx * halfW, y, p[1] + nz * halfW);
+        verts.push(p[0] - nx * halfW, y, p[1] - nz * halfW);
+        nrm.push(0, 1, 0, 0, 1, 0);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = ((i + 1) % pts.length) * 2;
+        const d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+      const geo = this.keep(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+      geo.setIndex(idx);
+      return geo;
+    };
+
+    // channel shell under the water
+    const shellMat = this.keep(
+      new THREE.MeshStandardMaterial({ color: theme.ground2, roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide }),
+    );
+    const shell = new THREE.Mesh(ribbon(w * 1.02, -0.75), shellMat);
+    shell.receiveShadow = true;
+    this.group.add(shell);
+
+    // water
+    const waterMat = this.keep(
+      new THREE.MeshStandardMaterial({
+        color: theme.track,
+        roughness: 0.12,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.94,
+        emissive: theme.track,
+        emissiveIntensity: 0.09,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const water = new THREE.Mesh(ribbon(w, 0.03), waterMat);
+    water.receiveShadow = true;
+    this.group.add(water);
+
+    // flow dashes down the middle, so speed reads at a glance
+    const dashGeo = this.keep(new THREE.BoxGeometry(0.22, 0.02, 2.0));
+    const dashMat = this.keep(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.3 }));
+    const dashes: { x: number; z: number; a: number }[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const steps = Math.max(1, Math.floor(segLen / 5));
+      for (let s = 0; s < steps; s++) {
+        const t = (s + 0.5) / steps;
+        dashes.push({
+          x: a[0] + (b[0] - a[0]) * t,
+          z: a[1] + (b[1] - a[1]) * t,
+          a: Math.atan2(b[1] - a[1], b[0] - a[0]),
+        });
+      }
+    }
+    const dashInst = new THREE.InstancedMesh(dashGeo, dashMat, dashes.length);
+    const dm = new THREE.Matrix4();
+    const dq = new THREE.Quaternion();
+    const de = new THREE.Euler();
+    const ds = new THREE.Vector3(1, 1, 1);
+    dashes.forEach((d, i) => {
+      de.set(0, -d.a, 0);
+      dq.setFromEuler(de);
+      dm.compose(new THREE.Vector3(d.x, 0.06, d.z), dq, ds);
+      dashInst.setMatrixAt(i, dm);
+    });
+    dashInst.instanceMatrix.needsUpdate = true;
+    this.group.add(dashInst);
+
+    // trough walls: continuous vertical ribbons so the flume reads as one slide
+    const wallMat = this.keep(
+      new THREE.MeshStandardMaterial({ color: theme.trackEdge, roughness: 0.32, metalness: 0.18, side: THREE.DoubleSide }),
+    );
+    const railMat = this.keep(
+      new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 0.2, roughness: 0.4 }),
+    );
+    for (const side of [-1, 1]) {
+      const verts: number[] = [];
+      const idx: number[] = [];
+      const nrm: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[(i - 1 + pts.length) % pts.length];
+        const next = pts[(i + 1) % pts.length];
+        let dx = next[0] - prev[0];
+        let dz = next[1] - prev[1];
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len;
+        dz /= len;
+        const nx = -dz * side;
+        const nz = dx * side;
+        const px = p[0] + nx * w;
+        const pz = p[1] + nz * w;
+        verts.push(px, -0.55, pz);
+        verts.push(px, 1.15, pz);
+        nrm.push(-dz, 0, dx, -dz, 0, dx);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = ((i + 1) % pts.length) * 2;
+        const d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+      const geo = this.keep(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+      geo.setIndex(idx);
+      const wall = new THREE.Mesh(geo, wallMat);
+      wall.receiveShadow = true;
+      this.group.add(wall);
+
+      // fat rail cap on top of the wall
+      const railVerts: number[] = [];
+      const railIdx: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[(i - 1 + pts.length) % pts.length];
+        const next = pts[(i + 1) % pts.length];
+        let dx = next[0] - prev[0];
+        let dz = next[1] - prev[1];
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len;
+        dz /= len;
+        const nx = -dz * side;
+        const nz = dx * side;
+        railVerts.push(p[0] + nx * w, 1.18, p[1] + nz * w);
+        railVerts.push(p[0] + nx * (w + 0.42), 1.08, p[1] + nz * (w + 0.42));
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = ((i + 1) % pts.length) * 2;
+        const d = c + 1;
+        railIdx.push(a, c, b, b, c, d);
+      }
+      const railGeo = this.keep(new THREE.BufferGeometry());
+      railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railVerts, 3));
+      railGeo.setIndex(railIdx);
+      railGeo.computeVertexNormals();
+      this.group.add(new THREE.Mesh(railGeo, railMat));
+    }
+
+    // support towers under the flume
+    const legMat = this.keep(new THREE.MeshStandardMaterial({ color: '#bfe7f4', roughness: 0.6 }));
+    for (let i = 0; i < pts.length; i += 2) {
+      const p = pts[i];
+      const leg = new THREE.Mesh(this.keep(new THREE.CylinderGeometry(1.1, 1.9, 20, 8)), legMat);
+      leg.position.set(p[0], -10.4, p[1]);
+      this.group.add(leg);
+    }
+
+    // start line
+    const lineTex = this.keep(checkerTexture());
+    const lineMat = this.keep(new THREE.MeshStandardMaterial({ map: lineTex, roughness: 0.5, side: THREE.DoubleSide }));
+    const line = new THREE.Mesh(this.keep(new THREE.PlaneGeometry(track.width, 2.6)), lineMat);
+    line.rotation.x = -Math.PI / 2;
+    line.rotation.z = -track.startLine.f;
+    line.position.set(track.startLine.x, 0.07, track.startLine.z);
+    this.group.add(line);
+
+    // gates
+    const gateDir = (i: number) => {
+      const n = track.checkpoints.length;
+      const a = track.checkpoints[(i - 1 + n) % n];
+      const b = track.checkpoints[(i + 1) % n];
+      return Math.atan2(b.z - a.z, b.x - a.x);
+    };
+    const half = track.width * 0.62;
+    const postGeo = this.keep(new THREE.CylinderGeometry(0.16, 0.2, 5.6, 8));
+    const postMat = this.keep(new THREE.MeshStandardMaterial({ color: '#fdfbff', roughness: 0.3, metalness: 0.25 }));
+    track.checkpoints.forEach((cp, i) => {
+      const g = new THREE.Group();
+      const accent = this.keep(
+        new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 0.35, roughness: 0.4 }),
+      );
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(0, 2.8, side * half);
+        g.add(post);
+      }
+      const banner = new THREE.Mesh(this.keep(new THREE.BoxGeometry(0.3, 0.5, half * 2 + 0.4)), accent);
+      banner.position.y = 6.0;
+      g.add(banner);
+      const ringMat = this.keep(
+        new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 0.6, transparent: true, opacity: 0.5 }),
+      );
+      const ring = new THREE.Mesh(this.keep(new THREE.RingGeometry(half * 0.84, half * 0.94, 28)), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+      g.add(ring);
+      g.position.set(cp.x, 0, cp.z);
+      g.rotation.y = -gateDir(i);
+      this.group.add(g);
+      this.gates.push({ group: g, ringMat: ringMat as THREE.MeshStandardMaterial });
+    });
+
+    // spikes: every hazard shares one instanced cone mesh
+    const hazards = map.hazards ?? [];
+    const spikeSpots: { x: number; z: number; r: number }[] = [];
+    for (const h of hazards) {
+      if (h.kind !== 'spike' && h.kind !== 'spikewall') continue;
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        spikeSpots.push({ x: h.x + Math.cos(a) * h.r * 0.45, z: h.z + Math.sin(a) * h.r * 0.45, r: h.r });
+      }
+    }
+    if (spikeSpots.length) {
+      const spikeGeo = this.keep(new THREE.ConeGeometry(0.34, 1.25, 5));
+      const spikeMat = this.keep(new THREE.MeshStandardMaterial({ color: '#e8f4ff', metalness: 0.6, roughness: 0.25 }));
+      const inst = new THREE.InstancedMesh(spikeGeo, spikeMat, spikeSpots.length);
+      const m4 = new THREE.Matrix4();
+      spikeSpots.forEach((s, i) => {
+        m4.makeTranslation(s.x, 0.5, s.z);
+        inst.setMatrixAt(i, m4);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = true;
+      this.group.add(inst);
+      // dark base pad under each spike cluster
+      const baseGeo = this.keep(new THREE.CylinderGeometry(1, 1, 0.18, 12));
+      const baseMat = this.keep(new THREE.MeshStandardMaterial({ color: '#ff5470', emissive: '#ff5470', emissiveIntensity: 0.25, roughness: 0.5 }));
+      const pads = hazards.filter((h) => h.kind === 'spike' || h.kind === 'spikewall');
+      const baseInst = new THREE.InstancedMesh(baseGeo, baseMat, pads.length);
+      pads.forEach((h, i) => {
+        m4.makeScale(h.r, 1, h.r);
+        m4.setPosition(h.x, 0.06, h.z);
+        baseInst.setMatrixAt(i, m4);
+      });
+      baseInst.instanceMatrix.needsUpdate = true;
+      this.group.add(baseInst);
+    }
+
+    // rolling logs
+    const logMat = this.keep(new THREE.MeshStandardMaterial({ color: '#b07a45', roughness: 0.85 }));
+    for (const h of hazards) {
+      if (h.kind !== 'log') continue;
+      const log = new THREE.Mesh(this.keep(new THREE.CylinderGeometry(h.r * 0.48, h.r * 0.48, track.width * 0.78, 12)), logMat);
+      log.rotation.z = Math.PI / 2;
+      log.rotation.y = -(h.a ?? 0);
+      log.position.set(h.x, h.r * 0.48, h.z);
+      log.castShadow = true;
+      this.group.add(log);
+      const speed = h.speed ?? 1;
+      const orbit = h.orbit ?? 0;
+      const axis = h.a ?? 0;
+      this.updaters.push((_dt, t) => {
+        const s = Math.sin(t * speed) * orbit;
+        log.position.x = h.x - Math.sin(axis) * s;
+        log.position.z = h.z + Math.cos(axis) * s;
+        log.rotation.x = s * 0.8;
+      });
     }
   }
 
@@ -942,6 +1234,39 @@ export class World {
         isle.position.y += Math.sin(t * 0.4 + ph) * 0.012;
         isle.rotation.y += 0.0008;
       });
+    }
+  }
+
+  private addSlideDecor() {
+    const theme = this.map.theme;
+    const ringMat = this.keep(new THREE.MeshStandardMaterial({ color: theme.accent2, roughness: 0.45 }));
+    const whiteMat = this.keep(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 }));
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.4;
+      const rad = 70 + Math.random() * 35;
+      const isle = new THREE.Group();
+      const floater = new THREE.Mesh(this.keep(new THREE.TorusGeometry(3.2, 0.85, 8, 18)), i % 3 === 0 ? whiteMat : ringMat);
+      floater.rotation.x = Math.PI / 2;
+      isle.add(floater);
+      isle.position.set(Math.cos(a) * rad, -2 + Math.random() * 3, Math.sin(a) * rad);
+      isle.scale.setScalar(0.8 + Math.random() * 0.6);
+      this.group.add(isle);
+      const ph = Math.random() * 8;
+      this.updaters.push((_dt, t) => {
+        isle.position.y += Math.sin(t * 0.7 + ph) * 0.006;
+        isle.rotation.y += 0.002;
+      });
+    }
+    // floating splash signs
+    const signMat = this.keep(
+      new THREE.MeshStandardMaterial({ color: theme.accent, emissive: theme.accent, emissiveIntensity: 0.35, roughness: 0.4 }),
+    );
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const sign = new THREE.Mesh(this.keep(new THREE.BoxGeometry(0.5, 4, 3)), signMat);
+      sign.position.set(Math.cos(a) * 58, 9, Math.sin(a) * 58);
+      sign.rotation.y = -a;
+      this.group.add(sign);
     }
   }
 

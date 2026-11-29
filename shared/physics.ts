@@ -7,7 +7,12 @@ export type Body = {
   vz: number;
   y: number;
   vy: number;
+  /** Where the nozzle points: the fart shoves the tub this way. */
   facing: number;
+  /** Visual yaw of the tub itself; it follows the water, never the stick. */
+  heading: number;
+  /** Remaining gas burn of the current fart, in seconds. */
+  thrust: number;
   charge: number;
   cooldown: number;
   stun: number;
@@ -29,25 +34,66 @@ export type StepOpts = {
 };
 
 export function makeBody(x = 0, z = 0, facing = 0): Body {
-  return { x, z, vx: 0, vz: 0, y: 0, vy: 0, facing, charge: 0, cooldown: 0, stun: 0 };
+  return {
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    y: 0,
+    vy: 0,
+    facing,
+    heading: facing,
+    thrust: 0,
+    charge: 0,
+    cooldown: 0,
+    stun: 0,
+  };
 }
 
 /**
- * The heart of the game. One fixed step of a bathtub's motion.
+ * Water drag. Exposed so the crew tub can share the exact same feel.
+ */
+export function applyWaterDrag(b: { vx: number; vz: number }, dt: number, mud = false) {
+  const speed = Math.hypot(b.vx, b.vz);
+  const k = PHYS.LINEAR_DRAG + PHYS.SPEED_DRAG * speed + (mud ? PHYS.MUD_DRAG : 0);
+  const damp = Math.exp(-k * dt);
+  b.vx *= damp;
+  b.vz *= damp;
+  if (mud) {
+    const sp = Math.hypot(b.vx, b.vz);
+    if (sp > 1e-4) {
+      const drop = Math.min(sp, PHYS.MUD_FRICTION * dt);
+      b.vx -= (b.vx / sp) * drop;
+      b.vz -= (b.vz / sp) * drop;
+    }
+  }
+}
+
+/**
+ * Nudge the tub's visual heading toward where it is actually travelling.
+ * Turning is slow and speed dependent, so the hull never snaps around with the stick.
+ */
+export function updateHeading(b: Body, dt: number) {
+  const speed = Math.hypot(b.vx, b.vz);
+  // A parked tub stays parked: the hull only follows the water, never the stick.
+  if (speed < 0.9) return;
+  const rate = 2.2 + speed * 0.075;
+  b.heading = turnToward(b.heading, Math.atan2(b.vz, b.vx), rate * dt);
+}
+
+/**
+ * One fixed step of a bathtub's motion.
  *
- * Flow: steer -> instant burst opposite facing -> paddle -> drag/friction
- *       -> projection onto forward axis (grip) -> gravity -> integrate.
- *
- * A fart fires the moment the button is pressed (no charge-up); the cooldown is the
- * only gate, so timing and aim decide the burst instead of holding a bar.
- * The velocity-direction / facing mismatch is the drift: momentum is preserved in
- * the forward axis, lateral slides get scrubbed off gradually.
+ * The tub has no engine. Steering walks the rider around the rim, which aims the
+ * nozzle; firing the fart is the only thing that moves the tub. The blast is a
+ * kick plus a short gas burn, then pure water drag and momentum — so corners are
+ * taken by aiming early and letting the tub carry its speed through them.
  */
 export function stepBody(b: Body, c: Control, dt: number, opts: StepOpts = {}): StepResult {
   const res: StepResult = { farted: false, tier: 1, landImpact: 0 };
   const canControl = opts.canControl !== false;
   const air = b.y > 0.04;
-  let mag = canControl ? clamp(c.mag, 0, 1) : 0;
+  const mag = canControl ? clamp(c.mag, 0, 1) : 0;
   let ax = c.ax;
   let az = c.az;
   const m = Math.hypot(ax, az);
@@ -58,77 +104,59 @@ export function stepBody(b: Body, c: Control, dt: number, opts: StepOpts = {}): 
     ax = 0;
     az = 0;
   }
-  if (b.stun > 0) mag *= 0.1;
-
-  // ---- steering -------------------------------------------------------
-  const turnRate = (air ? PHYS.AIR_TURN : PHYS.TURN_RATE) * (b.stun > 0 ? 0.2 : 1);
-  if (mag > 0.1) b.facing = turnToward(b.facing, Math.atan2(az, ax), turnRate * dt);
 
   if (b.cooldown > 0) b.cooldown = Math.max(0, b.cooldown - dt);
   if (b.stun > 0) b.stun = Math.max(0, b.stun - dt);
 
-  // ---- instant burst -------------------------------------------------
+  // ---- aim: the rider walks around the rim -----------------------------
+  if (mag > 0.06) {
+    const turnRate = (air ? PHYS.AIR_TURN : PHYS.TURN_RATE) * (b.stun > 0 ? 0.35 : 1);
+    b.facing = turnToward(b.facing, Math.atan2(az, ax), turnRate * dt * (0.75 + mag * 0.25));
+  }
+
+  // ---- the only engine -------------------------------------------------
   b.charge = 0;
-  if (canControl && c.fart && b.cooldown <= 0 && b.stun <= 0) {
-    const power = PHYS.FART_POWER;
-    // the burst leaves the nozzle at the back, shoving the tub forward
-    b.vx += Math.cos(b.facing) * power;
-    b.vz += Math.sin(b.facing) * power;
-    if (air) b.vy += power * 0.06;
+  if (canControl && c.fart && b.cooldown <= 0) {
+    // even a dazed bather can still toot: stun weakens the blast, never disables it
+    const weak = b.stun > 0 ? 0.6 : 1;
+    b.vx += Math.cos(b.facing) * PHYS.FART_KICK * weak;
+    b.vz += Math.sin(b.facing) * PHYS.FART_KICK * weak;
+    if (air) b.vy += 1.1;
+    b.thrust = PHYS.FART_BURN * weak;
     b.cooldown = PHYS.FART_COOLDOWN;
     res.farted = true;
     res.tier = 2;
   }
-
-  // ---- paddling (slow, always available) ----------------------------
-  if (mag > 0.15 && ax + az !== 0) {
-    const mult = air ? PHYS.AIR_PADDLE_MUL : 1;
-    const along = b.vx * ax + b.vz * az;
-    if (along < PHYS.PADDLE_SPEED * mag) {
-      const add = Math.min(PHYS.PADDLE_ACCEL * dt * mag * mult, PHYS.PADDLE_SPEED * mag - along + 0.5);
-      b.vx += ax * add;
-      b.vz += az * add;
-    }
+  if (b.thrust > 0) {
+    const burn = Math.min(dt, b.thrust);
+    b.thrust = Math.max(0, b.thrust - dt);
+    const power = PHYS.FART_ACCEL * burn * (air ? 0.45 : 1);
+    b.vx += Math.cos(b.facing) * power;
+    b.vz += Math.sin(b.facing) * power;
   }
 
-  // ---- drag & friction ----------------------------------------------
-  const speed = Math.hypot(b.vx, b.vz);
+  // ---- drag & friction -------------------------------------------------
   if (air) {
-    const k = PHYS.AIR_DRAG;
-    b.vx -= b.vx * k * dt;
-    b.vz -= b.vz * k * dt;
+    const k = Math.exp(-PHYS.AIR_DRAG * dt);
+    b.vx *= k;
+    b.vz *= k;
   } else {
-    const k = PHYS.LINEAR_DRAG + PHYS.SPEED_DRAG * speed + (opts.mud ? PHYS.MUD_DRAG : 0);
-    b.vx -= b.vx * k * dt;
-    b.vz -= b.vz * k * dt;
-    if (opts.mud) {
+    applyWaterDrag(b, dt, opts.mud);
+    if (opts.noFriction === false) {
       const sp = Math.hypot(b.vx, b.vz);
-      const drop = Math.min(sp, PHYS.MUD_FRICTION * dt);
-      if (sp > 1e-4) {
-        b.vx -= (b.vx / sp) * drop;
-        b.vz -= (b.vz / sp) * drop;
-      }
-    } else if (mag < 0.15 && !opts.noFriction) {
-      const sp = Math.hypot(b.vx, b.vz);
-      const drop = Math.min(sp, PHYS.FRICTION * dt);
-      if (sp > 1e-4) {
-        b.vx -= (b.vx / sp) * drop;
-        b.vz -= (b.vz / sp) * drop;
+      if (sp < 0.35 && b.thrust <= 0 && mag < 0.06) {
+        b.vx *= 0.9;
+        b.vz *= 0.9;
       }
     }
   }
 
-  // ---- grip: lateral velocity is scrubbed, forward momentum carried --
-  const grip = air ? PHYS.AIR_LATERAL_GRIP : PHYS.LATERAL_GRIP;
-  const fx = Math.cos(b.facing);
-  const fz = Math.sin(b.facing);
-  let vf = b.vx * fx + b.vz * fz;
-  let vl = b.vx * -fz + b.vz * fx;
-  vl *= Math.exp(-grip * dt);
-  if (vf > PHYS.MAX_SPEED) vf = PHYS.MAX_SPEED;
-  if (vf < -PHYS.MAX_SPEED * 0.7) vf = -PHYS.MAX_SPEED * 0.7;
-  b.vx = fx * vf - fz * vl;
-  b.vz = fz * vf + fx * vl;
+  const speed = Math.hypot(b.vx, b.vz);
+  if (speed > PHYS.MAX_SPEED) {
+    b.vx = (b.vx / speed) * PHYS.MAX_SPEED;
+    b.vz = (b.vz / speed) * PHYS.MAX_SPEED;
+  }
+  updateHeading(b, dt);
 
   // ---- vertical ------------------------------------------------------
   if (b.y > 0 || b.vy > 0) {
