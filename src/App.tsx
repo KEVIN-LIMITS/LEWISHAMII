@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { connect } from './net';
+import { offlineBuild } from './platform';
 import { setState, useAppState } from './store';
 import { audio } from './audio';
 import { MenuScreen } from './ui/Menu';
@@ -86,7 +87,7 @@ export function App() {
 
       {inGame ? <GameView /> : <ScreenRouter />}
       <Toasts />
-      {!inGame && !s.connected && s.screen !== 'menu' && (
+      {!inGame && !s.connected && !offlineBuild && s.screen !== 'menu' && (
         <div className="offline-banner">Reconnecting to the bathhouse…</div>
       )}
     </div>

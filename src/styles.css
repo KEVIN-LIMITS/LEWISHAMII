@@ -3101,3 +3101,26 @@ input[type='range']::-moz-range-thumb {
     border-color: rgba(255, 255, 255, 0.32);
   }
 }
+
+/* offline / vs-bots card on the play screen */
+.practice-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.practice-card strong {
+  display: block;
+  font-size: 15px;
+}
+.practice-card small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.72;
+  line-height: 1.35;
+}

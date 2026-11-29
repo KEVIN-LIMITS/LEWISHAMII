@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { MODE_INFO, MODES, type ModeId } from '../../shared/constants';
 import { getMap, mapsForMode } from '../../shared/maps';
 import { send } from '../net';
+import { offlineBuild } from '../platform';
+import { startPractice } from '../local';
 import { setState, useApp, useAppState, toast } from '../store';
 import { BackBar, Btn, ModeBadge, Screen, Toggle } from './Shared';
 
@@ -34,7 +36,7 @@ export function PlayScreen() {
 
   return (
     <Screen>
-      <BackBar title="Play" onBack={() => setState({ screen: 'menu' })} right={<span className="hint">{connected ? '🟢 Online' : '🟠 Connecting…'}</span>} />
+      <BackBar title="Play" onBack={() => setState({ screen: 'menu' })} right={<span className="hint">{connected ? '🟢 Online' : offlineBuild ? '📴 Offline build' : '🟠 Connecting…'}</span>} />
 
       <div className="mode-select">
         {MODES.map((m) => {
@@ -72,6 +74,16 @@ export function PlayScreen() {
       <Btn size="xl" className="quick-btn" onClick={quick} disabled={!connected || busy} icon="⚡">
         Quick Match
       </Btn>
+
+      <div className="practice-card">
+        <div>
+          <strong>Play vs Bots</strong>
+          <small>Works offline — you against five bot tubs, no server needed.</small>
+        </div>
+        <Btn variant="secondary" onClick={() => startPractice(mode)} icon="🤖">
+          Solo
+        </Btn>
+      </div>
 
       <div className="tab-row">
         <button className={`tab ${tab === 'public' ? 'active' : ''}`} onClick={() => setTab('public')}>

@@ -1,5 +1,6 @@
 import type { ClientMsg, ServerMsg } from '../shared/types';
 import { getState, setState, toast } from './store';
+import { isNativeApp } from './platform';
 import { applyResults } from './rewards';
 import { resetMatchStats } from './matchStats';
 
@@ -12,6 +13,22 @@ let reconnectTimer: number | undefined;
 let pingTimer: number | undefined;
 let pending: ClientMsg[] = [];
 let manualClose = false;
+let localHandler: ((msg: ClientMsg) => boolean) | null = null;
+
+/** Offline matches answer messages themselves; anything else still goes to the server. */
+export function setLocalHandler(fn: (msg: ClientMsg) => boolean) {
+  localHandler = fn;
+}
+
+export function socketOpen() {
+  return !!socket && socket.readyState === WebSocket.OPEN;
+}
+
+/** Feed a locally simulated match into the same listeners the socket uses. */
+export function receiveLocal(msg: ServerMsg) {
+  handle(msg);
+  for (const l of listeners) l(msg);
+}
 
 export function onNet(fn: Listener) {
   listeners.add(fn);
@@ -26,6 +43,7 @@ function rawSend(msg: ClientMsg) {
 }
 
 export function send(msg: ClientMsg) {
+  if (localHandler && localHandler(msg)) return;
   rawSend(msg);
 }
 
@@ -35,6 +53,8 @@ export function hello() {
 }
 
 export function connect() {
+  // The packaged app has no web server of its own: offline matches only.
+  if (isNativeApp()) return;
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
   manualClose = false;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
